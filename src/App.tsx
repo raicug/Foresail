@@ -17,7 +17,8 @@ import { Panes } from "./components/Panes";
 import { TopBar } from "./components/TopBar";
 import { Voyage } from "./components/Voyage";
 import { lookOf, wear } from "./lib/looks";
-import { native } from "./lib/native";
+import { moveByBar } from "./lib/drag";
+import { native, win } from "./lib/native";
 import { go, togglePanel, toggleTerminal, usePick, useStore } from "./lib/store";
 
 const NARROW = 960;
@@ -46,6 +47,7 @@ function Main() {
   const { looks, ownLooks } = useStore((s) => s.settings);
 
   useLayoutEffect(measureScrollbar, []);
+  useEffect(() => moveByBar(window, () => win.drag(), () => win.maximize()), []);
   useEffect(() => {
     if (ready) native.setZoom(zoom).then(measureScrollbar, (e) => console.error("Couldn't change the size", e));
   }, [ready, zoom]);

@@ -82,7 +82,7 @@ function Panel() {
   };
 
   return (
-    <motion.div className="fixed inset-0 z-50 flex justify-center bg-ground/60 px-6 pt-[16vh]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }} onPointerDown={(e) => e.target === e.currentTarget && close()}>
+    <motion.div data-cover className="fixed inset-0 z-50 flex justify-center bg-ground/60 px-6 pt-[16vh]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.12 }} onPointerDown={(e) => e.target === e.currentTarget && close()}>
       <motion.div role="dialog" aria-modal aria-label="Search" initial={{ y: -10, scale: 0.98 }} animate={{ y: 0, scale: 1 }} transition={{ type: "spring", stiffness: 520, damping: 34 }} className="flex h-fit max-h-[56vh] w-full max-w-[600px] flex-col overflow-hidden rounded-2xl bg-raised shadow-lift ring-1 ring-line">
         <input
           ref={input}

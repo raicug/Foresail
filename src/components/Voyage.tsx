@@ -201,7 +201,7 @@ function Sea({ onOver }: { onOver: () => void }) {
   }, []);
 
   return (
-    <div ref={box} data-voyage={still ? "still" : "boat"} className="fixed inset-0 z-[1000] overflow-hidden text-white">
+    <div ref={box} data-bar data-voyage={still ? "still" : "boat"} className="fixed inset-0 z-[1000] overflow-hidden text-white">
       <svg aria-hidden className="absolute inset-0 size-full">
         <radialGradient id="voyage-sky" cx=".15" cy=".1" r="1.05">
           <stop stopColor="#0c93fe" /><stop offset=".35" stopColor="#036ff6" /><stop offset=".62" stopColor="#0058e9" /><stop offset="1" stopColor="#0048d9" />

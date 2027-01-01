@@ -1,5 +1,9 @@
 # What's new
 
+## 0.46.1 (2027-01-01)
+
+- The window can be moved by its top bar at any time. Before, it couldn't be while settings, search or another dialog was open, and a long chat name left little of the bar to grab. You can now drag it by the chat's name too
+
 ## 0.46.0 (2027-01-01)
 
 - Gemini shows its thinking and what it's doing as it works, asks before it does something, remembers the conversation and counts its tokens. Thanks to Trinyxt. It needs a version of agy that has `agy acp`, so update agy if Gemini doesn't start

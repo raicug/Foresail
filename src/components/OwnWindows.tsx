@@ -2,6 +2,7 @@ import { AppWindow, ArrowBendUpLeft, CaretDown, ChatCircleDots, GitDiff, Minus, 
 import { AnimatePresence } from "motion/react";
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { moveByBar } from "../lib/drag";
 import { own, winOf } from "../lib/frames";
 import { helpersIn } from "../lib/helpers";
 import { native } from "../lib/native";
@@ -68,7 +69,9 @@ function OwnWindow({ id }: { id: string }) {
     };
     w.addEventListener("keydown", keys);
     w.addEventListener("contextmenu", context);
+    const still = moveByBar(w, () => native.chatWindow(id, "drag"), () => native.chatWindow(id, "maximize"));
     return () => {
+      still();
       w.removeEventListener("keydown", keys);
       w.removeEventListener("contextmenu", context);
     };
@@ -78,15 +81,12 @@ function OwnWindow({ id }: { id: string }) {
   const showing = subagents?.threadId === id;
   return (
     <div ref={root} className="relative flex h-full flex-col">
-      <header
-        className="flex h-[52px] shrink-0 items-center gap-1 pr-2 pl-4"
-        onMouseDown={(e) => e.button === 0 && !(e.target as Element).closest("button, input, a, [role=menu]") && native.chatWindow(id, e.detail === 2 ? "maximize" : "drag")}
-      >
+      <header data-bar className="flex h-[52px] shrink-0 items-center gap-1 pr-2 pl-4">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {renaming?.id === id && renaming.place === "title" ? <RenameInput thread={thread} className="h-8 w-full max-w-[420px] text-[15px] font-semibold" /> : (
             <h1 className="min-w-0">
               <button
-                type="button" aria-haspopup="menu" aria-expanded={menu?.id === id && menu.place === "title"} title="Rename, pin, archive or delete"
+                type="button" data-pull aria-haspopup="menu" aria-expanded={menu?.id === id && menu.place === "title"} title="Rename, pin, archive or delete"
                 onClick={(e) => {
                   const box = e.currentTarget.getBoundingClientRect();
                   useStore.setState({ menu: { id, x: box.left, y: box.bottom + 4, place: "title" } });

@@ -273,7 +273,7 @@ export function Sidebar() {
 
   return (
     <nav aria-label="Chats" className="flex h-full w-[300px] flex-col">
-      <div data-tauri-drag-region className="flex h-[52px] shrink-0 items-center pr-3 pl-5">
+      <div data-bar className="flex h-[52px] shrink-0 items-center pr-3 pl-5">
         <span className="pointer-events-none flex flex-1 items-center gap-2 text-[15px] font-semibold tracking-tight"><img src={logo} alt="" className="-ml-1 size-6" />Foresail</span>
         <IconButton label="Search (Ctrl+K)" onClick={() => useStore.setState({ palette: true })}><MagnifyingGlass size={18} /></IconButton>
         <IconButton label="Hide sidebar (Ctrl+B)" onClick={() => useStore.setState({ sidebar: false })}><SidebarSimple size={18} /></IconButton>

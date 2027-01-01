@@ -19,22 +19,23 @@ export function TopBar() {
   const showing = !!thread && subagents?.threadId === thread.id;
 
   return (
-    <header data-tauri-drag-region className="flex h-[52px] shrink-0 items-center gap-1 pr-2 pl-4">
+    <header data-bar className="flex h-[52px] shrink-0 items-center gap-1 pr-2 pl-4">
       {!sidebar && (
         <IconButton label="Show sidebar (Ctrl+B)" className="-ml-2" onClick={() => useStore.setState({ sidebar: true })}>
           <SidebarSimple size={18} />
         </IconButton>
       )}
-      <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-2 px-1">
+      <div className="flex min-w-0 flex-1 items-center gap-2 px-1">
         {thread && (
           <>
-            {parent && <><button type="button" title={`Under ${parent.title}`} onClick={() => go({ page: "thread", id: parent.id })} className="h-8 max-w-[30%] min-w-0 shrink truncate rounded-md px-2 text-[15px] text-soft transition-colors hover:bg-ink/8 hover:text-ink">{parent.title}</button><CaretRight aria-hidden size={11} weight="bold" className="-mx-1 shrink-0 text-soft" /></>}
+            {parent && <><button type="button" data-pull title={`Under ${parent.title}`} onClick={() => go({ page: "thread", id: parent.id })} className="h-8 max-w-[30%] min-w-0 shrink truncate rounded-md px-2 text-[15px] text-soft transition-colors hover:bg-ink/8 hover:text-ink">{parent.title}</button><CaretRight aria-hidden size={11} weight="bold" className="-mx-1 shrink-0 text-soft" /></>}
             {renaming?.id === thread.id && renaming.place === "title" ? (
               <RenameInput thread={thread} className="h-8 w-full max-w-[420px] text-[15px] font-semibold" />
             ) : (
               <h1 className="min-w-0">
                 <button
                   type="button"
+                  data-pull
                   aria-haspopup="menu"
                   aria-expanded={menu?.id === thread.id && menu.place === "title"}
                   title="Rename, pin, archive or delete"
