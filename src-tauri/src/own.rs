@@ -79,6 +79,9 @@ pub fn chat_window(app: AppHandle, expected: State<'_, Expected>, id: String, wh
         return Ok(());
     }
     if id.is_empty() {
+        if what == "drag" {
+            return app.get_webview_window("main").map_or(Ok(()), |w| drag(&w)).map_err(|e| e.to_string());
+        }
         crate::tray::show(&app);
         return Ok(());
     }
@@ -94,13 +97,53 @@ pub fn chat_window(app: AppHandle, expected: State<'_, Expected>, id: String, wh
         "show" | "focus" => window.show().and_then(|_| window.unminimize()).and_then(|_| window.set_focus()),
         "minimize" => window.minimize(),
         "maximize" => window.is_maximized().and_then(|big| if big { window.unmaximize() } else { window.maximize() }),
-        "drag" => window.start_dragging(),
+        "drag" => drag(&window),
         "above" => window.set_always_on_top(true),
         "level" => window.set_always_on_top(false),
         "close" => window.destroy(),
         _ => Ok(()),
     }
     .map_err(|e| e.to_string())
+}
+
+/// Moves a window along with the mouse. Tauri's own way remembers that it's moving one until Windows says it has
+/// stopped, which Windows doesn't when the button was let go of before it began. From then on it never moved again.
+#[cfg(windows)]
+fn drag(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    use windows::Win32::{
+        Foundation::{LPARAM, POINT, WPARAM},
+        UI::{
+            Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, VK_LBUTTON, VK_RBUTTON},
+            WindowsAndMessaging::{GetCursorPos, GetSystemMetrics, HTCAPTION, PostMessageW, SM_SWAPBUTTON, WM_NCLBUTTONDOWN},
+        },
+    };
+    let at = window.clone();
+    // The mouse can only be let go of by the thread that holds it.
+    window.run_on_main_thread(move || {
+        let Ok(hwnd) = at.hwnd() else { return };
+        unsafe {
+            // This asks about the button itself, whichever one is set as the main one.
+            let main = if GetSystemMetrics(SM_SWAPBUTTON) == 0 { VK_LBUTTON } else { VK_RBUTTON };
+            if GetAsyncKeyState(main.0.into()) >= 0 {
+                return;
+            }
+            let mut mouse = POINT::default();
+            let _ = GetCursorPos(&mut mouse);
+            let _ = ReleaseCapture();
+            let _ = PostMessageW(Some(hwnd), WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(spot(mouse.x, mouse.y)));
+        }
+    })
+}
+
+#[cfg(not(windows))]
+fn drag(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    window.start_dragging()
+}
+
+/// A place on the screen the way Windows passes it on, which can be left of or above the main one.
+#[cfg(windows)]
+fn spot(x: i32, y: i32) -> isize {
+    ((y as u16 as u32) << 16 | x as u16 as u32) as i32 as isize
 }
 
 pub fn closed(app: &AppHandle, id: &str) {
@@ -110,6 +153,15 @@ pub fn closed(app: &AppHandle, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn places_on_any_screen_are_passed_on() {
+        let back = |l: isize| ((l & 0xffff) as i16, (l >> 16 & 0xffff) as i16);
+        for (x, y) in [(0, 0), (700, 110), (-1900, 40), (300, -800)] {
+            assert_eq!(back(spot(x.into(), y.into())), (x, y));
+        }
+    }
 
     #[test]
     fn only_the_address_it_gave_out_gets_a_window() {

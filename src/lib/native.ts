@@ -273,7 +273,7 @@ export async function connect() {
 export const win = {
   minimize: () => desktop && getCurrentWindow().minimize(),
   maximize: () => desktop && getCurrentWindow().toggleMaximize(),
-  drag: () => desktop && getCurrentWindow().startDragging(),
+  drag: () => desktop && native.chatWindow("", "drag"),
   close: () => desktop && getCurrentWindow().close(),
 };
 

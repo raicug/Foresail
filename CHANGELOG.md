@@ -1,5 +1,9 @@
 # What's new
 
+## 0.46.2 (2027-01-01)
+
+- The window no longer stops being movable after Foresail has been open for a while. One quick click on the top bar could be enough to stop it until you restarted. Chats in windows of their own had the same problem
+
 ## 0.46.1 (2027-01-01)
 
 - The window can be moved by its top bar at any time. Before, it couldn't be while settings, search or another dialog was open, and a long chat name left little of the bar to grab. You can now drag it by the chat's name too
