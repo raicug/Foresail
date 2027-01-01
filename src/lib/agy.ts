@@ -69,6 +69,49 @@ export const agyArgs = (agent: Agent, model: string, effort: string) => {
   return args;
 };
 
+/** Options `agy acp` takes too, and whether a value follows. */
+const ACP_TAKES: Record<string, boolean> = { "--add-dir": true, "--agent": true, "--sandbox": false, "--dangerously-skip-permissions": false, "--process-per-session": false, "--log-file": true, "--disable-telemetry": false };
+/** It's asked for these once it runs. */
+const ACP_SETS = { "--model": "model", "--mode": "mode", "--effort": "effort" } as const;
+
+export type AcpOptions = { args: string[]; model?: string; mode?: string; effort?: string };
+
+/** The person's own options, for `agy acp`. Nothing when there's one it doesn't know, which has to go to agy itself. */
+export function acpOptions(agent: Agent): AcpOptions | undefined {
+  const out: AcpOptions = { args: [] };
+  // An option and its value can be on one line, or on two.
+  const left = agent.args.flatMap((a) => (/^--[\w-]+[= ]/.test(a) ? [a.slice(0, a.search(/[= ]/)), a.slice(a.search(/[= ]/) + 1)] : [a]));
+  while (left.length) {
+    const a = left.shift()!;
+    if (a === "{prompt}" || ((a === "-p" || a === "--print" || a === "--prompt") && (!left.length || left[0] === "{prompt}"))) continue;
+    if (a in ACP_SETS) {
+      const value = left.shift();
+      if (!value) return;
+      if (!value.includes("{model}")) out[ACP_SETS[a as keyof typeof ACP_SETS]] = value;
+    } else if (a in ACP_TAKES) {
+      // A switch can be turned off with a value of its own.
+      if (!ACP_TAKES[a] && /^(?:true|false)$/.test(left[0] ?? "")) {
+        if (left.shift() === "true") out.args.push(a);
+      } else if (!ACP_TAKES[a]) out.args.push(a);
+      else if (left.length) out.args.push(a, left.shift()!);
+      else return;
+    } else return;
+  }
+  return out;
+}
+
+type Choice = { optionId: string; kind?: string; name?: string };
+/** What a yes or no comes to among the answers agy offers. A yes is for this one time, and nothing that's offered may mean there's no such answer. */
+export function pickAnswer(options: Choice[], allow: boolean): Choice | undefined {
+  const of = (kind: string) => options.find((o) => o.kind === kind);
+  if (allow) return of("allow_once") ?? options.find((o) => !o.kind && /allow|yes|approve/i.test(`${o.optionId} ${o.name ?? ""}`) && !/always|n.t allow|disallow/i.test(`${o.optionId} ${o.name ?? ""}`));
+  return of("reject_once") ?? of("reject_always") ?? options.find((o) => !o.kind && /reject|deny|^no\b/i.test(o.optionId));
+}
+
+/** What a tool gave back. What went wrong comes as an object. */
+export const agySaid = (output: unknown): string | undefined =>
+  output === undefined || output === null ? undefined : (typeof output === "string" ? output : typeof (output as { message?: unknown }).message === "string" ? (output as { message: string }).message : JSON.stringify(output)).slice(0, 20_000);
+
 /** Turns an agy tool call into a short label and detail for the chat log. */
 export function describeAgyTool(name: string, params: Record<string, any> | undefined, short: (p: string) => string): { label: string; detail: string } {
   const p = params ?? {};

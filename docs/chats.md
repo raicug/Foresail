@@ -25,7 +25,7 @@ When it asks, press **Allow** or **Decline** in the chat.
   <img src="images/ask-light.png" width="700" alt="Claude asks to run a command, with an Allow and a Decline button.">
 </picture>
 
-Codex can't stop and ask, so **Ask first** only lets it read. Gemini, OpenCode and other agents use their own settings instead.
+Codex can't stop and ask, so **Ask first** only lets it read. OpenCode and other agents use their own settings instead. Gemini stops and asks like Claude does, but where it has no Auto of its own it asks first.
 
 ## Agree on a plan first
 

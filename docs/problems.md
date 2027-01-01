@@ -38,7 +38,7 @@ Codex doesn't say how many times it will try, so with Codex you only see the cou
 
 The chat says so when nothing new has come in for 2 minutes. Press **Esc** to stop it, then the play button to have it carry on.
 
-Foresail also stops quiet agents by itself. Change how long it waits under **Stop stuck agents** in **General** in Settings. Gemini only prints once it's done, so it needs longer.
+Foresail also stops quiet agents by itself. Change how long it waits under **Stop stuck agents** in **General** in Settings.
 
 ## The agent keeps trying the same thing
 

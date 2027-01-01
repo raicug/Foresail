@@ -2,7 +2,7 @@ import { startsWriting, stopsWriting } from "./doing";
 import { answerAsked, ASK_USER, withSkipped } from "./asking";
 import { answerHere, describeOwn, noteFor, openBridge, OURS, toolsOf, type Caller } from "./bridge";
 import { insideOf, isRemote, placeName } from "./places";
-import { agyArgs, agyModeArgs, describeAgyTool, isAgy } from "./agy";
+import { acpOptions, agyArgs, agyModeArgs, agySaid, describeAgyTool, isAgy, pickAnswer, type AcpOptions } from "./agy";
 import { chatArgs } from "./claude";
 import { native, type StartOptions } from "./native";
 import { retries, worksAgain } from "./retries";
@@ -716,7 +716,7 @@ function agy({ run, thread, agent, prompt, files, role, spent, used, done }: Tur
     ...agyArgs(agent, thread.model, effortFor(thread, agent)),
     ...agyModeArgs(agent, thread.mode, thread.plan, role),
     ...resumeArgs,
-    ...othersOf(thread).flatMap((p) => ["--add-dir", p.path]),
+    ...othersOf(thread).flatMap((p) => ["--add-dir", insideOf(p.path)]),
     ...agent.args.map((a) => a.replaceAll("{prompt}", full).replaceAll("{model}", thread.model)),
   ];
   let streamedText = false;
@@ -771,14 +771,14 @@ function agy({ run, thread, agent, prompt, files, role, spent, used, done }: Tur
           const name: string = su.tool_name ?? su.tool_info?.name ?? "tool";
           const params = su.tool_info?.parameters;
           if (name === "call_mcp_tool" && params?.ServerName) used(String(params.ServerName));
-          const output = su.tool_info?.output ?? su.tool_info?.error;
-          const state = su.state === "DONE" ? "done" : su.state === "ERROR" || su.state === "FAILED" ? "failed" : "running";
+          const output = agySaid(su.tool_info?.error ?? su.tool_info?.output);
+          const state = su.tool_info?.error || su.state === "ERROR" || su.state === "FAILED" ? "failed" : su.state === "DONE" ? "done" : "running";
           setWriting(state === "running" ? "" : "thinking");
           const desc = describeAgyTool(name, params, (p) => short(p, at));
           if (threadById(id)?.items.some((i) => i.id === itemId)) {
-            patchItem(id, (i) => i.id === itemId, (i) => ({ ...i, ...desc, ...(output !== undefined && { output: String(output).slice(0, 20_000) }), state }) as Item);
+            patchItem(id, (i) => i.id === itemId, (i) => ({ ...i, ...desc, ...(output !== undefined && { output }), state }) as Item);
           } else {
-            addItem(id, { id: itemId, kind: "tool", ...desc, ...(output !== undefined && { output: String(output).slice(0, 20_000) }), state, startedAt: Date.now() });
+            addItem(id, { id: itemId, kind: "tool", ...desc, ...(output !== undefined && { output }), state, startedAt: Date.now() });
           }
         }
         return;
@@ -799,8 +799,10 @@ function agy({ run, thread, agent, prompt, files, role, spent, used, done }: Tur
   };
 }
 
-function agyAcp({ run, thread, agent, prompt, files, images, role, spent, used, done }: TurnContext): Turn {
-  const { id, cwd } = thread;
+function agyAcp({ run, thread, agent, prompt, files, images, role, spent, used, done }: TurnContext, own: AcpOptions): Turn {
+  const { id } = thread;
+  /** As agy knows it, which may be running on another computer. */
+  const cwd = insideOf(thread.cwd);
   const at = partsOf(thread);
   const text = live(id, "text", agent.id);
   const thinking = live(id, "thinking", agent.id);
@@ -808,17 +810,22 @@ function agyAcp({ run, thread, agent, prompt, files, images, role, spent, used, 
   const saved = fresh ? undefined : thread.sessions[agent.id];
   const way = takesTools(agent) ? openBridge({ run, threadId: id, agent, role }) : undefined;
   const words = preface(thread, agent, way && noteFor({ threadId: id, agent, role })) + withFiles(prompt, pathsToMention(files));
-  const { env, secrets, bridge } = toolsFor(agent, way, isRemote(cwd) ? [] : othersOf(thread).map((p) => p.path));
-  const skipPerm = thread.mode === "full" || agent.args.some((a) => /^--dangerously-skip-permissions\b/.test(a));
+  const { env, secrets, bridge } = toolsFor(agent, way, isRemote(thread.cwd) ? [] : othersOf(thread).map((p) => p.path));
+  const planning = role ? role === "plan" : thread.plan;
+  const ownSkip = own.args.includes("--dangerously-skip-permissions");
+  // Nothing may be changed while it plans, whatever else is allowed.
+  const skipPerm = !planning && (ownSkip || (!own.mode && thread.mode === "full"));
   const args = [
     "acp",
     ...(skipPerm ? ["--dangerously-skip-permissions"] : []),
-    ...othersOf(thread).flatMap((p) => ["--add-dir", p.path]),
+    ...own.args.filter((a) => a !== "--dangerously-skip-permissions"),
+    ...othersOf(thread).flatMap((p) => ["--add-dir", insideOf(p.path)]),
   ];
-  const modeVal = (role ? role === "plan" : thread.plan)
+  const modeVal = planning
     ? "plan"
-    : ({ ask: "default", edits: "accept-edits", auto: "auto", full: "auto" }[thread.mode] ?? "default");
-  const effort = effortFor(thread, agent);
+    : own.mode ?? ({ ask: "default", edits: "accept-edits", auto: "auto", full: "auto" }[thread.mode] ?? "default");
+  const effort = own.effort ?? effortFor(thread, agent);
+  const model = own.model ?? thread.model;
 
   let nextId = 1;
   const send = (method: string, params: Json) => {
@@ -837,7 +844,9 @@ function agyAcp({ run, thread, agent, prompt, files, images, role, spent, used, 
   let skills: string[] | undefined;
   let ended = false;
   let writingKind: "thinking" | "text" | "" = "";
-  const configQueue: { configId: string; value: string }[] = [];
+  type Config = { configId: "mode" | "model" | "thought_level"; value: string };
+  const configQueue: Config[] = [];
+  let setting: Config | undefined;
   let configId = 0;
   const ownAsks = new Set<string>();
 
@@ -865,18 +874,36 @@ function agyAcp({ run, thread, agent, prompt, files, images, role, spent, used, 
     promptId = send("session/prompt", { sessionId, prompt: [...pictures, ...(body ? [{ type: "text", text: body }] : [])] });
   };
   const nextConfig = () => {
-    const item = configQueue.shift();
-    if (!item) return sendPrompt();
-    configId = send("session/set_config_option", { sessionId, configId: item.configId, value: item.value });
+    setting = configQueue.shift();
+    if (!setting) return sendPrompt();
+    configId = send("session/set_config_option", { sessionId, ...setting });
+  };
+  /** Goes on once it has taken a setting. What it may do has to be right before it's told anything. */
+  const onConfig = (m: Json) => {
+    const { configId: what, value } = setting!;
+    const now = (Array.isArray(m.result?.configOptions) ? m.result.configOptions : []).find((o: Json) => o?.id === what)?.currentValue;
+    if (!m.error && (what !== "mode" || now === undefined || now === value)) return nextConfig();
+    if (what === "mode") {
+      // It isn't offered everywhere. This one asks more often, so nothing happens that wasn't allowed.
+      if (value === "auto") configQueue.unshift({ configId: "mode", value: "default" });
+      else return end(`${agent.name} couldn't be switched to ${value === "plan" ? "planning only" : "the permissions you picked"}, so your message wasn't sent. Updating agy may help.`);
+    }
+    if (what === "model") addItem(id, { id: `${run}:model`, kind: "tool", label: "Couldn't switch model", detail: `${value} isn't available, so it used the one agy is set to.`, state: "failed" });
+    nextConfig();
+  };
+  /** Foresail's name for a model can have its effort in it, which agy keeps apart here. */
+  const offered = (options: Json[] | undefined) => {
+    const all: string[] = (options?.find((o) => o?.id === "model")?.options ?? []).flatMap((o: Json) => o.options ?? [o]).map((o: Json) => o.value);
+    return [model, `${model}-${effort}`, model.replace(/-(?:none|minimal|low|medium|high|xhigh|max)$/, "")].find((m) => all.includes(m)) ?? model;
   };
   const onSession = (sid: string, configOptions: Json[] | undefined, didResume: boolean) => {
     sessionId = sid;
     resumed = didResume;
     if (!fresh && sid) patchThread(id, (t) => ({ sessions: { ...t.sessions, [agent.id]: sid } }));
-    const has = (k: string) => !Array.isArray(configOptions) || configOptions.some((o) => o?.id === k);
-    if (!skipPerm && has("mode")) configQueue.push({ configId: "mode", value: modeVal });
-    if (thread.model && has("model")) configQueue.push({ configId: "model", value: thread.model });
-    if (effort && has("thought_level")) configQueue.push({ configId: "thought_level", value: effort });
+    if (!skipPerm) configQueue.push({ configId: "mode", value: modeVal });
+    if (model) configQueue.push({ configId: "model", value: offered(Array.isArray(configOptions) ? configOptions : undefined) });
+    // Which ones there are depends on the model, so it's only known after that.
+    if (effort) configQueue.push({ configId: "thought_level", value: effort });
     nextConfig();
   };
 
@@ -899,9 +926,7 @@ function agyAcp({ run, thread, agent, prompt, files, images, role, spent, used, 
         ownAsks.add(askId);
         acpAsks.set(askId, (allow) => {
           ownAsks.delete(askId);
-          const pick =
-            options.find((o) => (allow ? /allow/i : /reject|deny/i).test(`${o.kind ?? ""} ${o.optionId ?? ""}`)) ??
-            (allow ? options[0] : options.at(-1));
+          const pick = pickAnswer(options as Parameters<typeof pickAnswer>[0], allow);
           const result = pick ? { outcome: { outcome: "selected", optionId: pick.optionId } } : { outcome: { outcome: "cancelled" } };
           native.write(run, JSON.stringify({ jsonrpc: "2.0", id: m.id, result })).catch(() => {});
         });
@@ -929,14 +954,14 @@ function agyAcp({ run, thread, agent, prompt, files, images, role, spent, used, 
             const name: string = u.name ?? u.title ?? "tool";
             const params = u.args ?? u.rawInput;
             if (name === "call_mcp_tool" && params?.ServerName) used(String(params.ServerName));
-            const rawOut = u.rawOutput?.output ?? u.rawOutput?.error ?? u.content?.[0]?.content?.text;
+            const rawOut = agySaid(u.rawOutput?.error ?? u.rawOutput?.output ?? u.content?.[0]?.content?.text);
             const state = u.status === "completed" ? "done" : u.status === "failed" || u.status === "error" ? "failed" : "running";
             setWriting(state === "running" ? "" : "thinking");
             const desc = describeAgyTool(name, params, (p) => short(p, at));
             if (threadById(id)?.items.some((i) => i.id === itemId)) {
-              patchItem(id, (i) => i.id === itemId, (i) => ({ ...i, ...desc, ...(rawOut !== undefined && { output: String(rawOut).slice(0, 20_000) }), state }) as Item);
+              patchItem(id, (i) => i.id === itemId, (i) => ({ ...i, ...desc, ...(rawOut !== undefined && { output: rawOut }), state }) as Item);
             } else {
-              addItem(id, { id: itemId, kind: "tool", ...desc, ...(rawOut !== undefined && { output: String(rawOut).slice(0, 20_000) }), state, startedAt: Date.now() });
+              addItem(id, { id: itemId, kind: "tool", ...desc, ...(rawOut !== undefined && { output: rawOut }), state, startedAt: Date.now() });
             }
             break;
           }
@@ -974,7 +999,7 @@ function agyAcp({ run, thread, agent, prompt, files, images, role, spent, used, 
       }
       if (configId && m.id === configId) {
         configId = 0;
-        nextConfig();
+        onConfig(m);
         return;
       }
       if (promptId && m.id === promptId) {
@@ -989,7 +1014,8 @@ function agyAcp({ run, thread, agent, prompt, files, images, role, spent, used, 
 
 function plain(ctx: TurnContext): Turn {
   if (isAgy(ctx.agent)) {
-    return !ctx.role && !ctx.agent.args.some((a) => a.startsWith("--output-format")) ? agyAcp(ctx) : agy(ctx);
+    const own = ctx.role ? undefined : acpOptions(ctx.agent);
+    return own ? agyAcp(ctx, own) : agy(ctx);
   }
   const { run, thread, agent, prompt, files, role } = ctx;
   const text = live(thread.id, "text", agent.id);

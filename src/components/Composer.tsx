@@ -1,5 +1,6 @@
 import { useOwn } from "./OwnWindows";
 import { insideOf, isRemote, placeOf } from "../lib/places";
+import { isAgy } from "../lib/agy";
 import { ArrowUp, CaretDown, FolderSimple, PencilSimple, Play, Plus, ShieldCheck, Stack, Stop } from "@phosphor-icons/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AppCommand } from "../lib/commands";
@@ -370,7 +371,7 @@ export function ProjectPicker({ value, onPick, onAdd }: { value: string | null; 
 
 export function ModePicker({ value, onPick, agents, up = true }: { value: Mode; onPick: (m: Mode) => void; agents: Agent[]; up?: boolean }) {
   const codex = agents.some((a) => a.driver === "codex");
-  const plain = agents.some((a) => a.driver === "text");
+  const plain = agents.some((a) => a.driver === "text" && !isAgy(a));
   return (
     <Popover label="Permissions" up={up} width={290} trigger={<><ShieldCheck size={16} className="shrink-0" /><span className="truncate @max-md:hidden">{MODES.find((m) => m.id === value)!.name}</span><CaretDown size={11} className="shrink-0 @max-md:hidden" /></>}>
       {(close) => (
