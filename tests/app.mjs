@@ -12,7 +12,7 @@ const callbacks = new Map();
 const listeners = {};
 let ids = 0;
 /** What the pretend Rust side has been told to do, and what it does about it. */
-export const rust = { calls: [], alive: new Map(), alerts: [], files: {}, snapshots: [], agent: () => {}, starting: async () => {}, saved: null };
+export const rust = { calls: [], alive: new Map(), alerts: [], files: {}, snapshots: [], agent: () => {}, onWrite: () => {}, starting: async () => {}, saved: null };
 
 const asked = new Map();
 /** What an agent gets back when it uses one of the app's own tools. */
@@ -43,6 +43,7 @@ export const answers = {
     setTimeout(() => rust.alive.has(o.run) && rust.agent({ ...o, say, print, exit, answers }), 5);
   },
   agent_stop: ({ run }) => void rust.alive.delete(run),
+  agent_write: (o) => rust.onWrite?.(o),
   bridge_program: () => ["C:/Foresail.exe", "--agent-tools"],
   bridge_answer: ({ call, line }) => void asked.get(call)?.(JSON.parse(line)),
   ssh_run: (o) => rust.sshRun(o),
@@ -86,7 +87,7 @@ export async function until(what, limit = 5000) {
 
 /** Starts over with one chat. */
 export function fresh(thread = {}, agents) {
-  Object.assign(rust, { calls: [], alerts: [], files: {}, snapshots: [], agent: () => {}, starting: async () => {}, sshRun: () => ({ code: 0, out: "" }) });
+  Object.assign(rust, { calls: [], alerts: [], files: {}, snapshots: [], agent: () => {}, onWrite: () => {}, starting: async () => {}, sshRun: () => ({ code: 0, out: "" }) });
   rust.alive.clear();
   const { settings, agents: usual } = store.useStore.getState();
   store.useStore.setState({

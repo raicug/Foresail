@@ -46,5 +46,62 @@ export function readLimits(text: string): Limit[] | undefined {
 /** With nobody there to ask, agy turns down its own edits unless it's told they're fine. Commands stay up to its own settings. */
 export const agyCoderArgs = (agent: Agent) => (agent.args.some((a) => /^--(mode|dangerously-skip-permissions)\b/.test(a)) ? [] : ["--mode", "accept-edits"]);
 
-/** The model goes in front of the person's own options, unless those already choose one. */
-export const agyArgs = (agent: Agent, model: string, effort: string) => (!model || agent.args.some((a) => a.startsWith("--model") || a.includes("{model}")) ? [] : ["--model", effort ? `${model}-${effort}` : model]);
+/** Maps Foresail's mode/plan/role to agy's execution mode flags, unless the user's options already set one. */
+export const agyModeArgs = (agent: Agent, mode: string, plan: boolean, role?: string) => {
+  if (agent.args.some((a) => /^--(mode|dangerously-skip-permissions)\b/.test(a))) return [];
+  if (role ? role === "plan" : plan) return ["--mode", "plan"];
+  if (role === "check") return [];
+  if (role === "code") return ["--mode", "accept-edits"];
+  if (mode === "edits") return ["--mode", "accept-edits"];
+  if (mode === "auto") return ["--mode", "auto"];
+  if (mode === "full") return ["--dangerously-skip-permissions"];
+  return [];
+};
+
+/** The model (and effort) go in front of the person's own options, unless those already choose one. */
+export const agyArgs = (agent: Agent, model: string, effort: string) => {
+  const args: string[] = [];
+  if (model && !agent.args.some((a) => a.startsWith("--model") || a.includes("{model}"))) {
+    args.push("--model", effort ? `${model}-${effort}` : model);
+  } else if (effort && !model && !agent.args.some((a) => a.startsWith("--effort"))) {
+    args.push("--effort", effort);
+  }
+  return args;
+};
+
+/** Turns an agy tool call into a short label and detail for the chat log. */
+export function describeAgyTool(name: string, params: Record<string, any> | undefined, short: (p: string) => string): { label: string; detail: string } {
+  const p = params ?? {};
+  switch (name) {
+    case "run_command":
+      return { label: "Run", detail: p.CommandLine ?? p.command ?? "" };
+    case "read_file":
+      return { label: "Read", detail: short(p.Path ?? p.path ?? "") };
+    case "write_file":
+      return { label: "Write", detail: short(p.Path ?? p.path ?? "") };
+    case "edit_file":
+    case "multi_replace_file_content":
+    case "notebook_edit":
+    case "sed_file":
+      return { label: "Edit", detail: short(p.Path ?? p.TargetFile ?? p.path ?? "") };
+    case "grep_search":
+      return { label: "Search", detail: p.Query ?? p.Pattern ?? "" };
+    case "find_by_name":
+      return { label: "Search", detail: p.Pattern ?? p.SearchDirectory ?? "" };
+    case "list_dir":
+      return { label: "List", detail: short(p.DirectoryPath ?? p.Path ?? "") };
+    case "search_web":
+      return { label: "Search the web", detail: p.query ?? "" };
+    case "read_url_content":
+    case "open_browser_url":
+      return { label: "Open page", detail: p.url ?? p.Url ?? "" };
+    case "invoke_subagent":
+      return { label: "Start a subagent", detail: p.Role ?? p.Prompt ?? "" };
+    case "call_mcp_tool":
+      return { label: [p.ServerName, p.ToolName].filter(Boolean).join(" ") || name, detail: p.Arguments && Object.keys(p.Arguments).length ? JSON.stringify(p.Arguments) : "" };
+    default: {
+      const detail = Object.keys(p).length ? JSON.stringify(p) : "";
+      return { label: name, detail };
+    }
+  }
+}

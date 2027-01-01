@@ -2,7 +2,7 @@ import { startsWriting, stopsWriting } from "./doing";
 import { answerAsked, ASK_USER, withSkipped } from "./asking";
 import { answerHere, describeOwn, noteFor, openBridge, OURS, toolsOf, type Caller } from "./bridge";
 import { insideOf, isRemote, placeName } from "./places";
-import { agyArgs, agyCoderArgs, isAgy } from "./agy";
+import { agyArgs, agyModeArgs, describeAgyTool, isAgy } from "./agy";
 import { chatArgs } from "./claude";
 import { native, type StartOptions } from "./native";
 import { retries, worksAgain } from "./retries";
@@ -496,8 +496,18 @@ function reply(run: string, requestId: string, response: Json) {
   return native.write(run, JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: requestId, response } }));
 }
 
+const acpAsks = new Map<string, (allow: boolean) => void>();
+
 export async function answerAsk(run: string, threadId: string, item: Extract<Item, { kind: "ask" }>, allow: boolean) {
   if (answerHere(threadId, item.id, allow)) return;
+  const acp = acpAsks.get(item.id);
+  if (acp) {
+    acpAsks.delete(item.id);
+    patchItem(threadId, (i) => i.id === item.id, (i) => ({ ...i, state: allow ? "allowed" : "denied" }) as Item);
+    patchThread(threadId, waitingOrWorking);
+    acp(allow);
+    return;
+  }
   await reply(run, item.id, allow ? { behavior: "allow", updatedInput: item.input } : { behavior: "deny", message: "The user said no to this. Ask what they would prefer." });
   patchItem(threadId, (i) => i.id === item.id, (i) => ({ ...i, state: allow ? "allowed" : "denied" }) as Item);
   patchThread(threadId, (t) => ({ ...waitingOrWorking(t), plan: item.tool === "ExitPlanMode" && allow ? false : t.plan }));
@@ -686,7 +696,302 @@ function codex({ run, thread, agent, prompt, files, role, helperModel, spent, us
 
 /* ---- Anything else: whatever it prints is the reply ---- */
 
-function plain({ run, thread, agent, prompt, files, role }: TurnContext): Turn {
+function agy({ run, thread, agent, prompt, files, role, spent, used, done }: TurnContext): Turn {
+  const { id } = thread;
+  const at = partsOf(thread);
+  const text = live(id, "text", agent.id);
+  const thinking = live(id, "thinking", agent.id);
+  const fresh = !!role;
+  const session = fresh ? undefined : thread.sessions[agent.id];
+  const viaArgs = agent.args.some((a) => a.includes("{prompt}"));
+  const way = takesTools(agent) ? openBridge({ run, threadId: id, agent, role }) : undefined;
+  const words = preface(thread, agent, way && noteFor({ threadId: id, agent, role })) + withFiles(prompt, files.map((f) => f.there ?? f.source ?? f.path));
+  // Windows takes about 32,000 characters on a command line.
+  const full = role === "check" || session ? words : catchUp(thread, words, viaArgs ? Math.min(24_000, 29_000 - words.length) : undefined);
+  const { env, secrets, bridge } = toolsFor(agent, way, isRemote(thread.cwd) ? [] : othersOf(thread).map((p) => p.path));
+  const formatArgs = agent.args.some((a) => a.startsWith("--output-format")) ? [] : ["--output-format", "stream-json"];
+  const resumeArgs = session && !agent.args.some((a) => /^--(conversation|resume|continue)$|^-r$|^-c$/.test(a)) ? ["--conversation", session] : [];
+  const args = [
+    ...formatArgs,
+    ...agyArgs(agent, thread.model, effortFor(thread, agent)),
+    ...agyModeArgs(agent, thread.mode, thread.plan, role),
+    ...resumeArgs,
+    ...othersOf(thread).flatMap((p) => ["--add-dir", p.path]),
+    ...agent.args.map((a) => a.replaceAll("{prompt}", full).replaceAll("{model}", thread.model)),
+  ];
+  let streamedText = false;
+  let sawResult = false;
+  let writingKind: "thinking" | "text" | "" = "";
+  const setWriting = (kind: "thinking" | "text" | "") => {
+    if (kind === writingKind) return;
+    writingKind = kind;
+    if (kind) startsWriting(id, run, kind);
+    else stopsWriting(id);
+  };
+  // eslint-disable-next-line no-control-regex
+  const stripAnsi = (s: string) => s.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
+
+  return {
+    start: { env, secrets: [...keysFor(thread), ...secrets], bridge, args, input: viaArgs ? null : full, keepOpen: false },
+    line(raw) {
+      const m = parse(raw);
+      if (!m || typeof m !== "object" || typeof m.event !== "string") {
+        text.append(stripAnsi(raw) + "\n");
+        return;
+      }
+      if (m.event === "init") {
+        if (!fresh && m.conversation_id) patchThread(id, (t) => ({ sessions: { ...t.sessions, [agent.id]: m.conversation_id } }));
+        return;
+      }
+      if (m.event === "step_update" && m.step_update) {
+        const su = m.step_update;
+        if (su.step_type === "user_input") {
+          if (su.state === "DONE") setWriting("thinking");
+          return;
+        }
+        if (su.step_type === "agent_response") {
+          if (su.thinking_delta) {
+            setWriting("thinking");
+            thinking.append(su.thinking_delta);
+          }
+          if (su.text_delta) {
+            setWriting("text");
+            streamedText = true;
+            text.append(su.text_delta);
+          }
+          if (su.state === "DONE") {
+            setWriting("");
+            thinking.settle();
+            text.settle();
+          }
+          return;
+        }
+        if (su.step_type === "tool") {
+          const itemId = `${run}:step:${su.step_index}`;
+          const name: string = su.tool_name ?? su.tool_info?.name ?? "tool";
+          const params = su.tool_info?.parameters;
+          if (name === "call_mcp_tool" && params?.ServerName) used(String(params.ServerName));
+          const output = su.tool_info?.output ?? su.tool_info?.error;
+          const state = su.state === "DONE" ? "done" : su.state === "ERROR" || su.state === "FAILED" ? "failed" : "running";
+          setWriting(state === "running" ? "" : "thinking");
+          const desc = describeAgyTool(name, params, (p) => short(p, at));
+          if (threadById(id)?.items.some((i) => i.id === itemId)) {
+            patchItem(id, (i) => i.id === itemId, (i) => ({ ...i, ...desc, ...(output !== undefined && { output: String(output).slice(0, 20_000) }), state }) as Item);
+          } else {
+            addItem(id, { id: itemId, kind: "tool", ...desc, ...(output !== undefined && { output: String(output).slice(0, 20_000) }), state, startedAt: Date.now() });
+          }
+        }
+        return;
+      }
+      if (m.event === "result" && m.result && !sawResult) {
+        sawResult = true;
+        setWriting("");
+        const r = m.result;
+        if (!fresh && r.conversation_id) patchThread(id, (t) => ({ sessions: { ...t.sessions, [agent.id]: r.conversation_id } }));
+        if (r.usage) spent({ fresh: r.usage.input_tokens ?? 0, reused: r.usage.cache_read_tokens ?? 0, written: r.usage.output_tokens ?? 0 });
+        thinking.settle();
+        const failed = r.status && r.status !== "SUCCESS";
+        if (!streamedText && r.response) text.settle(r.response);
+        else text.settle();
+        done(failed ? r.error || `${agent.name} stopped (${r.status}).` : undefined);
+      }
+    },
+  };
+}
+
+function agyAcp({ run, thread, agent, prompt, files, images, role, spent, used, done }: TurnContext): Turn {
+  const { id, cwd } = thread;
+  const at = partsOf(thread);
+  const text = live(id, "text", agent.id);
+  const thinking = live(id, "thinking", agent.id);
+  const fresh = !!role;
+  const saved = fresh ? undefined : thread.sessions[agent.id];
+  const way = takesTools(agent) ? openBridge({ run, threadId: id, agent, role }) : undefined;
+  const words = preface(thread, agent, way && noteFor({ threadId: id, agent, role })) + withFiles(prompt, pathsToMention(files));
+  const { env, secrets, bridge } = toolsFor(agent, way, isRemote(cwd) ? [] : othersOf(thread).map((p) => p.path));
+  const skipPerm = thread.mode === "full" || agent.args.some((a) => /^--dangerously-skip-permissions\b/.test(a));
+  const args = [
+    "acp",
+    ...(skipPerm ? ["--dangerously-skip-permissions"] : []),
+    ...othersOf(thread).flatMap((p) => ["--add-dir", p.path]),
+  ];
+  const modeVal = (role ? role === "plan" : thread.plan)
+    ? "plan"
+    : ({ ask: "default", edits: "accept-edits", auto: "auto", full: "auto" }[thread.mode] ?? "default");
+  const effort = effortFor(thread, agent);
+
+  let nextId = 1;
+  const send = (method: string, params: Json) => {
+    const reqId = nextId++;
+    native.write(run, JSON.stringify({ jsonrpc: "2.0", id: reqId, method, params })).catch(() => {});
+    return reqId;
+  };
+  const initId = nextId++;
+  const initMsg = JSON.stringify({ jsonrpc: "2.0", id: initId, method: "initialize", params: { protocolVersion: 1, clientCapabilities: {} } }) + "\n";
+
+  let sessionId = "";
+  let resumed = false;
+  let resumeId = 0;
+  let newId = 0;
+  let promptId = 0;
+  let skills: string[] | undefined;
+  let ended = false;
+  let writingKind: "thinking" | "text" | "" = "";
+  const configQueue: { configId: string; value: string }[] = [];
+  let configId = 0;
+  const ownAsks = new Set<string>();
+
+  const setWriting = (kind: "thinking" | "text" | "") => {
+    if (kind === writingKind) return;
+    writingKind = kind;
+    if (kind) startsWriting(id, run, kind);
+    else stopsWriting(id);
+  };
+  const end = (error?: string) => {
+    if (ended) return;
+    ended = true;
+    setWriting("");
+    for (const k of ownAsks) acpAsks.delete(k);
+    ownAsks.clear();
+    thinking.settle();
+    text.settle();
+    native.finish(run);
+    done(error);
+  };
+  const sendPrompt = () => {
+    const pictures = files.flatMap((f) => (f.image && images[f.path] ? [{ type: "image", mimeType: f.image, data: images[f.path] }] : []));
+    const body = resumed ? words : catchUp(thread, words);
+    setWriting("thinking");
+    promptId = send("session/prompt", { sessionId, prompt: [...pictures, ...(body ? [{ type: "text", text: body }] : [])] });
+  };
+  const nextConfig = () => {
+    const item = configQueue.shift();
+    if (!item) return sendPrompt();
+    configId = send("session/set_config_option", { sessionId, configId: item.configId, value: item.value });
+  };
+  const onSession = (sid: string, configOptions: Json[] | undefined, didResume: boolean) => {
+    sessionId = sid;
+    resumed = didResume;
+    if (!fresh && sid) patchThread(id, (t) => ({ sessions: { ...t.sessions, [agent.id]: sid } }));
+    const has = (k: string) => !Array.isArray(configOptions) || configOptions.some((o) => o?.id === k);
+    if (!skipPerm && has("mode")) configQueue.push({ configId: "mode", value: modeVal });
+    if (thread.model && has("model")) configQueue.push({ configId: "model", value: thread.model });
+    if (effort && has("thought_level")) configQueue.push({ configId: "thought_level", value: effort });
+    nextConfig();
+  };
+
+  return {
+    start: { env, secrets: [...keysFor(thread), ...secrets], bridge, args, input: initMsg, keepOpen: true },
+    skills: () => skills,
+    line(raw) {
+      if (ended) return;
+      const m = parse(raw);
+      if (!m || typeof m !== "object") return;
+
+      // Agent -> client permission request
+      if (m.method === "session/request_permission" && m.id !== undefined) {
+        setWriting("");
+        const tc = m.params?.toolCall ?? {};
+        const name: string = tc.name ?? tc.kind ?? "tool";
+        const params = tc.rawInput ?? tc.args;
+        const options: Json[] = Array.isArray(m.params?.options) ? m.params.options : [];
+        const askId = `${run}:ask:${m.id}`;
+        ownAsks.add(askId);
+        acpAsks.set(askId, (allow) => {
+          ownAsks.delete(askId);
+          const pick =
+            options.find((o) => (allow ? /allow/i : /reject|deny/i).test(`${o.kind ?? ""} ${o.optionId ?? ""}`)) ??
+            (allow ? options[0] : options.at(-1));
+          const result = pick ? { outcome: { outcome: "selected", optionId: pick.optionId } } : { outcome: { outcome: "cancelled" } };
+          native.write(run, JSON.stringify({ jsonrpc: "2.0", id: m.id, result })).catch(() => {});
+        });
+        addItem(id, { id: askId, kind: "ask", tool: name, ...describeAgyTool(name, params, (p) => short(p, at)), input: params ?? {}, state: "open" });
+        patchThread(id, () => ({ status: "waiting" }));
+        return;
+      }
+
+      // Streaming updates
+      if (m.method === "session/update" && m.params?.update) {
+        const u = m.params.update;
+        switch (u.sessionUpdate) {
+          case "agent_thought_chunk":
+            setWriting("thinking");
+            if (u.content?.text) thinking.append(u.content.text);
+            break;
+          case "agent_message_chunk":
+            setWriting("text");
+            thinking.settle();
+            if (u.content?.text) text.append(u.content.text);
+            break;
+          case "tool_call":
+          case "tool_call_update": {
+            const itemId = `${run}:tool:${u.toolCallId}`;
+            const name: string = u.name ?? u.title ?? "tool";
+            const params = u.args ?? u.rawInput;
+            if (name === "call_mcp_tool" && params?.ServerName) used(String(params.ServerName));
+            const rawOut = u.rawOutput?.output ?? u.rawOutput?.error ?? u.content?.[0]?.content?.text;
+            const state = u.status === "completed" ? "done" : u.status === "failed" || u.status === "error" ? "failed" : "running";
+            setWriting(state === "running" ? "" : "thinking");
+            const desc = describeAgyTool(name, params, (p) => short(p, at));
+            if (threadById(id)?.items.some((i) => i.id === itemId)) {
+              patchItem(id, (i) => i.id === itemId, (i) => ({ ...i, ...desc, ...(rawOut !== undefined && { output: String(rawOut).slice(0, 20_000) }), state }) as Item);
+            } else {
+              addItem(id, { id: itemId, kind: "tool", ...desc, ...(rawOut !== undefined && { output: String(rawOut).slice(0, 20_000) }), state, startedAt: Date.now() });
+            }
+            break;
+          }
+          case "usage_update":
+            if (!fresh && u.used && u.size) fill(id, agent.id, { size: u.used, room: u.size });
+            break;
+          case "available_commands_update":
+            if (Array.isArray(u.availableCommands)) skills = u.availableCommands.map((c: Json) => c.name).filter(Boolean);
+            break;
+        }
+        return;
+      }
+
+      // RPC responses
+      if (m.id === initId) {
+        if (m.error) return end(m.error.message || `${agent.name} failed to start.`);
+        if (saved) resumeId = send("session/resume", { sessionId: saved, cwd, mcpServers: [] });
+        else newId = send("session/new", { cwd, mcpServers: [] });
+        return;
+      }
+      if (resumeId && m.id === resumeId) {
+        resumeId = 0;
+        if (m.error) {
+          newId = send("session/new", { cwd, mcpServers: [] });
+          return;
+        }
+        onSession(m.result?.sessionId ?? saved, m.result?.configOptions, true);
+        return;
+      }
+      if (newId && m.id === newId) {
+        newId = 0;
+        if (m.error) return end(m.error.message || `${agent.name} failed to start a session.`);
+        onSession(m.result?.sessionId ?? "", m.result?.configOptions, false);
+        return;
+      }
+      if (configId && m.id === configId) {
+        configId = 0;
+        nextConfig();
+        return;
+      }
+      if (promptId && m.id === promptId) {
+        promptId = 0;
+        const u = m.result?.usage;
+        if (u) spent({ fresh: u.inputTokens ?? 0, reused: u.cachedReadTokens ?? 0, written: u.outputTokens ?? 0 });
+        end(m.error ? m.error.message || `${agent.name} stopped.` : undefined);
+      }
+    },
+  };
+}
+
+function plain(ctx: TurnContext): Turn {
+  if (isAgy(ctx.agent)) {
+    return !ctx.role && !ctx.agent.args.some((a) => a.startsWith("--output-format")) ? agyAcp(ctx) : agy(ctx);
+  }
+  const { run, thread, agent, prompt, files, role } = ctx;
   const text = live(thread.id, "text", agent.id);
   const viaArgs = agent.args.some((a) => a.includes("{prompt}"));
   const way = takesTools(agent) ? openBridge({ run, threadId: thread.id, agent, role }) : undefined;
@@ -695,7 +1000,7 @@ function plain({ run, thread, agent, prompt, files, role }: TurnContext): Turn {
   const full = role === "check" ? words : catchUp(thread, words, viaArgs ? Math.min(24_000, 29_000 - words.length) : undefined);
   const { env, secrets, bridge } = toolsFor(agent, way, isRemote(thread.cwd) ? [] : othersOf(thread).map((p) => p.path));
   return {
-    start: { env, secrets: [...keysFor(thread), ...secrets], bridge, args: [...(isAgy(agent) ? [...agyArgs(agent, thread.model, effortFor(thread, agent)), ...(role === "code" ? agyCoderArgs(agent) : []), ...othersOf(thread).flatMap((p) => ["--add-dir", p.path])] : []), ...agent.args.map((a) => a.replaceAll("{prompt}", full).replaceAll("{model}", thread.model))], input: viaArgs ? null : full, keepOpen: false },
+    start: { env, secrets: [...keysFor(thread), ...secrets], bridge, args: agent.args.map((a) => a.replaceAll("{prompt}", full).replaceAll("{model}", thread.model)), input: viaArgs ? null : full, keepOpen: false },
     // eslint-disable-next-line no-control-regex
     line: (raw) => text.append(raw.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "") + "\n"),
   };

@@ -337,6 +337,78 @@ test("agy does every job in a team", async () => {
   assert.ok(heard.every(([, a]) => a.includes("gemini-3-pro")));
 });
 
+test("agy acp streams thinking, tools, permissions, resumes sessions, and reports errors", async () => {
+  fresh({ agentId: "gemini", mode: "edits" });
+  const sent = [];
+  const startedArgs = [];
+  const others = rust.agent;
+  let turn = 0;
+  rust.agent = (o) => {
+    if (o.command !== "agy") return others(o);
+    startedArgs.push(o.args);
+    const curTurn = ++turn;
+    const handle = (line) => {
+      const m = JSON.parse(line);
+      sent.push(m);
+      if (m.method === "initialize") {
+        o.say(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: 1 } }));
+      } else if (m.method === "session/new") {
+        o.say(JSON.stringify({
+          jsonrpc: "2.0",
+          id: m.id,
+          result: {
+            sessionId: "acp-123",
+            configOptions: [
+              { id: "mode", currentValue: "default" },
+              { id: "model", currentValue: "gemini-4-neon" },
+              { id: "thought_level", currentValue: "high" },
+            ],
+          },
+        }));
+      } else if (m.method === "session/resume") {
+        o.say(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { sessionId: m.params.sessionId, configOptions: [{ id: "mode" }] } }));
+      } else if (m.method === "session/set_config_option") {
+        o.say(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: {} }));
+      } else if (m.method === "session/prompt") {
+        if (curTurn === 1) {
+          o.say(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "acp-123", update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Let me check a.ts." } } } }));
+          o.say(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "acp-123", update: { sessionUpdate: "tool_call", toolCallId: "t1", name: "read_file", rawInput: { Path: "C:/p/a.ts" }, status: "in_progress" } } }));
+          o.say(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "acp-123", update: { sessionUpdate: "tool_call_update", toolCallId: "t1", name: "read_file", rawInput: { Path: "C:/p/a.ts" }, rawOutput: { output: "hello" }, status: "completed" } } }));
+          o.say(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "acp-123", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hi " } } } }));
+          o.say(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "acp-123", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "there" } } } }));
+          o.say(JSON.stringify({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "acp-123", update: { sessionUpdate: "usage_update", used: 500, size: 100000 } } }));
+          o.say(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { stopReason: "end_turn", usage: { inputTokens: 100, cachedReadTokens: 20, outputTokens: 10 } } }));
+          o.exit(0);
+        } else {
+          o.say(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "Permission denied" } }));
+          o.exit(0);
+        }
+      }
+    };
+    rust.onWrite = ({ run, line }) => {
+      if (run === o.run) queueMicrotask(() => handle(line));
+    };
+    if (o.input) queueMicrotask(() => handle(o.input));
+  };
+  runner.send("c", "first");
+  await until(idle);
+  assert.equal(chat("c").status, "idle");
+  assert.equal(startedArgs[0][0], "acp");
+  assert.equal(chat("c").sessions.gemini, "acp-123");
+  assert.deepEqual(chat("c").used.gemini, { fresh: 100, reused: 20, written: 10 });
+  assert.deepEqual(chat("c").filled.gemini, { size: 500, room: 100000 });
+  assert.equal(kinds("thinking").at(-1).text, "Let me check a.ts.");
+  assert.equal(kinds("tool").length, 1);
+  assert.deepEqual([kinds("tool")[0].label, kinds("tool")[0].detail, kinds("tool")[0].output, kinds("tool")[0].state], ["Read", "a.ts", "hello", "done"]);
+  assert.equal(kinds("text").at(-1).text, "Hi there");
+  assert.ok(sent.some((m) => m.method === "session/set_config_option" && m.params.configId === "mode" && m.params.value === "accept-edits"));
+
+  runner.send("c", "second");
+  await until(() => chat("c").status === "failed");
+  assert.ok(sent.some((m) => m.method === "session/resume" && m.params.sessionId === "acp-123"));
+  assert.match(kinds("error").at(-1).text, /Permission denied/);
+});
+
 test("agy codes for a Claude planner", async () => {
   fresh({ team: true });
   crew(() => "[verdict: pass]");
