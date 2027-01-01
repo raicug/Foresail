@@ -1,5 +1,10 @@
 # What's new
 
+## 0.46.0 (2027-01-01)
+
+- Gemini shows its thinking and what it's doing as it works, asks before it does something, remembers the conversation and counts its tokens. Thanks to Trinyxt. It needs a version of agy that has `agy acp`, so update agy if Gemini doesn't start
+- The permissions you pick for a chat, and planning only, now count for Gemini too. If agy can't be held to planning, your message isn't sent
+
 ## 0.45.1 (2027-01-01)
 
 - Token counts past a thousand million are shown in billions, such as 1.02B, and in trillions after that
