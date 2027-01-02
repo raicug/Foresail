@@ -13,6 +13,7 @@ import { keepNotes, notesFor } from "./notes";
 import { native, type Handlers, type StartOptions } from "./native";
 import { modelsOf } from "./catalog";
 import { expand, nextRound, reached, withoutMark } from "./prompts";
+import { alertAbout } from "./sound";
 import { addItem, bossOf, closeOpenItems, familyOf, filesOf, go, patchItem, folderFor, panesOf, patchThread, threadById, uid, useStore, type Draft } from "./store";
 import { endTerminal } from "./terminals";
 import { canTeam, changedFiles, checkPrompt, CODE_PROMPT, fixPrompt, handOver, planPrompt, readMark, roleAgent, teamNotes, textOf } from "./team";
@@ -540,7 +541,7 @@ async function takeTurn(threadId: string, message: Message, past: Save[] = []) {
     // From the next message on. The agent that's running keeps the model it has.
     stepUp(threadId, "the same thing kept failing");
     if (say) say(id, nudge(what, stuck.times), [], {}).catch(() => {});
-    else if (!inApp()) native.notify(threadId, threadById(threadId)!.title.slice(0, 160), `May be stuck. The same thing has failed ${stuck.times} times.`).catch(() => {});
+    else if (!inApp()) alertAbout(threadId, threadById(threadId)!.title.slice(0, 160), `May be stuck. The same thing has failed ${stuck.times} times.`);
   };
   if (!agent) return finish("The agent this chat used has been removed. Pick another one below.");
 

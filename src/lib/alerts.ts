@@ -2,6 +2,7 @@ import { inApp } from "./windows";
 import { atWhen, duration } from "../components/ui";
 import { lastCheck } from "./checks";
 import { native } from "./native";
+import { alertAbout, chime } from "./sound";
 import { familyOf, go, threadById, useStore } from "./store";
 import type { Thread } from "./types";
 
@@ -40,13 +41,13 @@ function news(thread: Thread) {
   return `Finished in ${duration(end.seconds)}${step?.kind === "step" && step.verdict === "unclear" ? ", but the checker couldn't tell if it's right" : lastCheck(thread.items)?.state === "failed" ? ", but the project's checks fail" : ""}`;
 }
 
-/** Tells you when a chat finishes, fails or needs you, unless you're already in the app. */
+/** Tells you when a chat finishes, fails or needs you. In the app itself a sound is enough. */
 export async function connectAlerts() {
   await native.onOpenChat((id) => {
     if (threadById(id)) (useStore.setState({ settingsOpen: false, palette: false, menu: null }), go({ page: "thread", id }));
   });
   useStore.subscribe((now, before) => {
-    if (now.threads === before.threads || inApp()) return;
+    if (now.threads === before.threads) return;
     for (const { id, status } of now.threads) {
       const was = before.threads.find((t) => t.id === id)?.status;
       if (status === was || status === "working" || (was !== "working" && was !== "waiting")) continue;
@@ -54,7 +55,9 @@ export async function connectAlerts() {
       queueMicrotask(() => {
         const thread = threadById(id);
         const text = thread?.status === status && news(thread);
-        if (text) native.notify(id, short(thread.title), short(text)).catch((e) => console.error("Couldn't show an alert", e));
+        if (!text) return;
+        if (inApp()) chime();
+        else alertAbout(id, short(thread.title), short(text));
       });
     }
   });

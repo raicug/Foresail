@@ -43,6 +43,8 @@ export interface Settings {
   updateAway: boolean;
   /** Closing the window leaves the app running in the tray. */
   tray: boolean;
+  /** A sound when a chat finishes, fails or needs you. */
+  sound: boolean;
   /** Minutes without a sign of life before an agent is stopped. 0 means never. */
   quietLimit: number;
   /** Tell an agent when it keeps failing in the same way. */
@@ -235,7 +237,7 @@ export const useStore = create<State>(() => ({
   limits: {},
   resets: {},
   keys: {},
-  settings: { compactAt: 0, bossTokens: 20_000_000, zoom: 1, chatWidth: CHAT_WIDTH, looks: {}, ownLooks: [], terminalText: 13, sendWith: "enter", sendNow: "commands", autoName: true, updateBoat: true, updateAway: true, tray: false, quietLimit: 30, nudge: true, goalMaxRounds: 20, goalMaxTokens: 0, sshKeys: {}, shared: [], profiles: [], chatTools: true, pageTools: true, shortTools: true, webSearch: true, checkFixes: 2, prFixes: 2, autoModels: {}, notes: true, swarmModels: {}, ownAccount: false, instructions: "", tools: {}, skillsOff: [], shareSkills: true, keys: [], team: DEFAULT_TEAM },
+  settings: { compactAt: 0, bossTokens: 20_000_000, zoom: 1, chatWidth: CHAT_WIDTH, looks: {}, ownLooks: [], terminalText: 13, sendWith: "enter", sendNow: "commands", autoName: true, updateBoat: true, updateAway: true, tray: false, sound: true, quietLimit: 30, nudge: true, goalMaxRounds: 20, goalMaxTokens: 0, sshKeys: {}, shared: [], profiles: [], chatTools: true, pageTools: true, shortTools: true, webSearch: true, checkFixes: 2, prFixes: 2, autoModels: {}, notes: true, swarmModels: {}, ownAccount: false, instructions: "", tools: {}, skillsOff: [], shareSkills: true, keys: [], team: DEFAULT_TEAM },
   tools: [],
   checkingTools: false,
   extras: { tools: [], codex: [], skills: [] },

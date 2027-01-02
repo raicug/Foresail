@@ -45,6 +45,12 @@ Type `/loop`, how often, and the message. Use `s`, `m` or `h`:
 
 It skips a turn if the agent is still busy. `/loop stop` ends it, and so does closing Foresail.
 
+## Hear when a chat is done
+
+Foresail makes a short sound when a chat finishes, fails or asks you something. You hear it even while you're in the app. When you're not, Windows shows an alert too.
+
+To turn the sound off, press **Ctrl+,** and turn off **Play a sound** in **General**. The alerts still show, without a sound.
+
 ## Keep agents running with the window closed
 
 1. Press **Ctrl+,** and turn on **Keep running when closed** in **General**.

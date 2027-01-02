@@ -1,9 +1,9 @@
 /** Pull requests that chats opened: how GitHub's own checks on them went, and sending failures back to the agent. */
 import { inApp } from "./windows";
 import { brief } from "./checks";
-import { native } from "./native";
 import { captureHere, capture, runOf, send } from "./runner";
 import { partsOf } from "./spaces";
+import { alertAbout } from "./sound";
 import { patchThread, threadById, useStore } from "./store";
 import type { Item, PullRequest, Thread } from "./types";
 
@@ -91,7 +91,7 @@ async function note(threadId: string, found: Json, now: number) {
   const pr: PullRequest = { url: found.url, number: found.number, sha: found.headRefOid, since, state, failed, going, tries: had?.url === found.url ? had!.tries : 0, told: same?.told, hidden: same?.hidden === state ? state : undefined };
   patchThread(threadId, () => ({ pr }));
   // Only news when it was being waited for.
-  if (same?.state === "running" && (state === "passed" || (state === "failed" && !mayFix(threadId))) && !inApp()) native.notify(threadId, threadById(threadId)!.title.slice(0, 160), state === "passed" ? `GitHub's checks passed on pull request #${pr.number}.` : `GitHub's checks failed on pull request #${pr.number}: ${names(failed)}.`).catch(() => {});
+  if (same?.state === "running" && (state === "passed" || (state === "failed" && !mayFix(threadId))) && !inApp()) alertAbout(threadId, threadById(threadId)!.title.slice(0, 160), state === "passed" ? `GitHub's checks passed on pull request #${pr.number}.` : `GitHub's checks failed on pull request #${pr.number}: ${names(failed)}.`);
   if (state === "failed" && mayFix(threadId)) await fixPr(threadId);
 }
 

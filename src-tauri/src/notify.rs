@@ -6,7 +6,8 @@ use windows::{
     Data::Xml::Dom::XmlDocument,
     Foundation::TypedEventHandler,
     UI::Notifications::{ToastNotification, ToastNotificationManager},
-    core::HSTRING,
+    Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FLAGS, SND_MEMORY, SND_NODEFAULT},
+    core::{HSTRING, PCWSTR},
 };
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
@@ -41,12 +42,25 @@ fn escape(text: &str) -> String {
     out
 }
 
-/// One at a time for each chat. A newer one takes the place of the last.
+/// Played from here and not by the page, which may not be running in full when the window is closed.
+#[tauri::command(async)]
+pub fn chime() -> Result<(), String> {
+    play(SND_ASYNC)
+}
+
+fn play(how: SND_FLAGS) -> Result<(), String> {
+    static BLIP: &[u8] = include_bytes!("../sounds/blip.wav");
+    // With this flag it's the sound itself, and not its name.
+    let sound = PCWSTR(BLIP.as_ptr().cast());
+    unsafe { PlaySoundW(sound, None, SND_MEMORY | SND_NODEFAULT | how) }.ok().map_err(|e| e.message())
+}
+
+/// The app makes its own sound, so these are silent. One at a time for each chat. A newer one takes the place of the last.
 #[tauri::command(async)]
 pub fn notify(app: AppHandle, alerts: State<'_, Alerts>, chat: String, title: String, text: String) -> Result<(), String> {
     let send = || -> windows::core::Result<ToastNotification> {
         let xml = XmlDocument::new()?;
-        xml.LoadXml(&HSTRING::from(format!(r#"<toast><visual><binding template="ToastGeneric"><text hint-maxLines="1">{}</text><text>{}</text></binding></visual></toast>"#, escape(&title), escape(&text))))?;
+        xml.LoadXml(&HSTRING::from(format!(r#"<toast><visual><binding template="ToastGeneric"><text hint-maxLines="1">{}</text><text>{}</text></binding></visual><audio silent="true"/></toast>"#, escape(&title), escape(&text))))?;
         let toast = ToastNotification::CreateToastNotification(&xml)?;
         toast.SetTag(&HSTRING::from(&chat))?;
         let (at_click, id) = (app.clone(), chat.clone());
@@ -76,6 +90,13 @@ pub fn clear(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    /// Makes a sound, so only when asked to.
+    #[test]
+    #[ignore]
+    fn plays_the_sound() {
+        super::play(Default::default()).unwrap();
+    }
+
     #[test]
     fn escapes_what_xml_cant_hold() {
         assert_eq!(super::escape("a<b> & \u{0}\"c\"\n"), "a&lt;b&gt; &amp;  \"c\" ");

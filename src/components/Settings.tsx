@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import { tokensIn } from "../lib/workflows";
 import { LEAST_COMPACT } from "../lib/providers";
 import { shortly } from "../lib/usage";
+import { chime } from "../lib/sound";
 import { RELEASES } from "../lib/changelog";
 import { loadExtras } from "../lib/claude";
 import { findSettings, type Setting } from "../lib/findSettings";
@@ -203,6 +204,11 @@ function General({ onThemes }: { onThemes: () => void }) {
         </Row>
         <Row name="Terminal text">
           <Choice label="Terminal text" value={settings.terminalText} options={[[12, "Small"], [13, "Normal"], [15, "Large"]]} onPick={(terminalText) => setSettings({ terminalText })} />
+        </Row>
+      </Group>
+      <Group title="Alerts">
+        <Row name="Play a sound" hint="When a chat finishes, fails or needs you, even while you're looking at it.">
+          <Switch label="Play a sound" on={settings.sound} onChange={(sound) => (setSettings({ sound }), chime())} />
         </Row>
       </Group>
       <Group title="Window">

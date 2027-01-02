@@ -1,5 +1,9 @@
 # What's new
 
+## 0.47.0 (2027-01-02)
+
+- Foresail makes a short sound when a chat finishes, fails or asks you something, even while you're in the app. It takes the place of the usual Windows alert sound. You can turn it off with Play a sound, in General in Settings
+
 ## 0.46.2 (2027-01-01)
 
 - The window no longer stops being movable after Foresail has been open for a while. One quick click on the top bar could be enough to stop it until you restarted. Chats in windows of their own had the same problem

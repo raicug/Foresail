@@ -180,6 +180,7 @@ const real = {
   cameBack: () => invoke<{ version: string; quiet: boolean; page: Comeback } | null>("came_back"),
   /** The window can be shown now, if it was waiting for that. */
   arrived: () => invoke<void>("arrived"),
+  chime: () => invoke<void>("chime"),
   notify: (chat: string, title: string, text: string) => invoke<void>("notify", { chat, title, text }),
   /** A click on an alert. */
   async onOpenChat(open: (id: string) => void) {

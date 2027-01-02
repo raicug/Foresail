@@ -3,10 +3,10 @@ import { inApp } from "./windows";
 import { bare } from "./adapters";
 import { modelsOf, problemWith, readyAt } from "./catalog";
 import { claudeArgs } from "./claude";
-import { native } from "./native";
 import { isRemote } from "./places";
 import { serverFor, usualModel } from "./providers";
 import { runThrough, sendTyped } from "./runner";
+import { alertAbout } from "./sound";
 import { addItem, patchItem, patchThread, setSettings, threadById, uid, useStore } from "./store";
 import { changedFiles, readMark } from "./team";
 import { changesOf, fileIn, foldersNote, othersOf } from "./spaces";
@@ -146,7 +146,7 @@ export async function secondOpinion(threadId: string, pick = whoToAsk(threadById
     // Codex ends with an error code now and then when it did answer.
     if (!answer.ok || (error && agent.driver !== "codex")) return end({ state: "failed", text: (answer.ok ? error! : answer.text || error || `${name} didn't answer.`).slice(0, 2000), tokens: answer.tokens });
     end({ state: "done", text, verdict: mark === "pass" || mark === "problems" ? mark : "unclear", tokens: answer.tokens });
-    if (!inApp()) native.notify(threadId, threadById(threadId)?.title.slice(0, 160) ?? "", `${name} ${mark === "pass" ? "found no problems" : mark === "problems" ? "found problems" : "looked at the changes"}`).catch(() => {});
+    if (!inApp()) alertAbout(threadId, threadById(threadId)?.title.slice(0, 160) ?? "", `${name} ${mark === "pass" ? "found no problems" : mark === "problems" ? "found problems" : "looked at the changes"}`);
   } catch (e) {
     end({ state: "failed", text: e instanceof Error ? e.message : String(e) });
   }

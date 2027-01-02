@@ -14,6 +14,7 @@ export const SETTINGS: Setting[] = [
   { page: "General", name: "Size", words: "zoom scale bigger smaller text font interface" },
   { page: "General", name: "Chat width", words: "wide wider narrow column full size messages" },
   { page: "General", name: "Terminal text", words: "size font bigger smaller" },
+  { page: "General", name: "Play a sound", words: "blip audio noise volume mute silent quiet notification alert finished question" },
   { page: "General", name: "Keep running when closed", words: "tray background minimise minimize close quit exit window" },
   { page: "General", name: "Send with", words: "enter ctrl key new line message keyboard" },
   { page: "General", name: "Send right away", words: "send now force instantly immediately queue wait next commands steer interrupt busy working" },

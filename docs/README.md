@@ -54,6 +54,7 @@ New here? Start with [your first chat](start.md). Otherwise, find what you want 
 - [Run your tests by themselves](goals-and-checks.md#run-your-tests-by-themselves)
 - [Have GitHub's failed checks fixed](goals-and-checks.md#have-githubs-failed-checks-fixed)
 - [Send a message every so often](goals-and-checks.md#send-a-message-every-so-often)
+- [Hear when a chat is done](goals-and-checks.md#hear-when-a-chat-is-done)
 - [Keep agents running with the window closed](goals-and-checks.md#keep-agents-running-with-the-window-closed)
 
 **[Previews](previews.md)**

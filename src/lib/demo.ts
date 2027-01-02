@@ -181,6 +181,7 @@ export const demo: Native = {
   showPath: async (path) => console.info("show", path),
   importSessions: async () => [],
   importSession: async () => ({ entries: [], lastReply: null, spent: null }),
+  chime: async () => console.info("A sound"),
   notify: async (_, title, text) => console.info(`${title}: ${text}`),
   onOpenChat: async () => {},
   updateCheck: async () => ({ version: "9.9.9", automatic: true, ready: false }),
