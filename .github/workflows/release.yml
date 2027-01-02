@@ -12,15 +12,34 @@ concurrency: release
 permissions:
   contents: read
 
+# The tests run beside the installer rather than before it, so releases don't take longer.
 jobs:
-  # Beside the installer rather than before it, so releases don't take longer.
-  rust-tests:
+  app-tests:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Check the types
+        run: npx tsc --noEmit && npx tsc --noEmit -p installer
+        shell: bash
+      - run: npm test
+  rust-tests:
+    runs-on: windows-latest
+    env:
+      # Only for stepping through it, and takes long to make.
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: libraries
         with:
           workspaces: src-tauri
       - name: Test the Rust side
@@ -29,10 +48,18 @@ jobs:
           # It won't compile without a page to put in the window.
           mkdir -p dist && touch dist/index.html
           cargo test --lib --manifest-path src-tauri/Cargo.toml
+      - name: Keep the built libraries from being thrown away
+        if: steps.libraries.outputs.cache-hit != 'true'
+        shell: bash
+        # The cache drops what's over a week old as soon as anything about the libraries changes, and then all of them
+        # have to be built again. With one date far ahead for all, only those that really changed are.
+        run: find src-tauri/target -exec touch -d 2100-01-01 {} +
   installer:
     runs-on: windows-latest
     permissions:
       contents: write
+      # To see how the app's tests went.
+      actions: read
     env:
       # Squeezing the last bit out of the finished files took most of the time, for little gain.
       CARGO_PROFILE_RELEASE_LTO: "off"
@@ -46,6 +73,7 @@ jobs:
           node-version: 24
           cache: npm
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: libraries
         with:
           workspaces: |
             src-tauri
@@ -65,8 +93,9 @@ jobs:
             echo "new=true" >> "$GITHUB_OUTPUT"
           fi
       - run: npm ci --prefer-offline --no-audit --no-fund
-      - run: npm test
       - run: npm run installer
+        env:
+          TYPES_CHECKED: 1
       - name: Install it and remove it again
         shell: pwsh
         run: |
@@ -80,6 +109,23 @@ jobs:
           $remover = Start-Process "$folder\Uninstall Foresail.exe" '--uninstall', '/S' -Wait -PassThru
           Start-Sleep 3
           if ($remover.ExitCode -or (Test-Path "$folder\Foresail.exe")) { throw "It didn't uninstall (exit code $($remover.ExitCode))." }
+      - name: Wait for the app's tests
+        if: steps.look.outputs.new == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Not with "needs", which would also wait for this job to put its files away.
+          for _ in {1..120}; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --jq '.jobs[] | select(.name == "app-tests") | .conclusion // "running"' | tr -d '\r' || true)
+            case "$result" in
+              success) exit 0 ;;
+              running | "") sleep 5 ;;
+              *) echo "::error::The app's tests didn't pass ($result), so this isn't published."; exit 1 ;;
+            esac
+          done
+          echo "::error::The app's tests took too long, so this isn't published."
+          exit 1
       - name: Publish it
         if: steps.look.outputs.new == 'true'
         shell: pwsh
@@ -99,3 +145,9 @@ jobs:
           "@ | Out-File notes.md
           gh release create "v$env:VERSION" Foresail-Setup.exe --target $env:GITHUB_SHA --title "Foresail $env:VERSION" --notes-file notes.md
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Keep the built libraries from being thrown away
+        if: steps.libraries.outputs.cache-hit != 'true'
+        shell: bash
+        # The cache drops what's over a week old as soon as anything about the libraries changes, and then all of them
+        # have to be built again. With one date far ahead for all, only those that really changed are.
+        run: find src-tauri/target installer/src-tauri/target -exec touch -d 2100-01-01 {} +

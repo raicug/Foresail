@@ -9,7 +9,9 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = dirname(here);
 const node = (script, args, cwd) => execFileSync(process.execPath, [join(root, "node_modules", script), ...args], { cwd, stdio: "inherit" });
-const tauri = (cwd) => node("@tauri-apps/cli/tauri.js", ["build", "--no-bundle"], cwd);
+/** GitHub checks the types beside this, so it doesn't have to wait for that here. */
+const checked = !!process.env.TYPES_CHECKED;
+const tauri = (cwd, ...more) => node("@tauri-apps/cli/tauri.js", ["build", "--no-bundle", ...more], cwd);
 
 /** Rust keeps the paths it was built from, for crash messages, and they contain the Windows user name. Same length, so nothing in the file moves. */
 function withoutUserName(file) {
@@ -32,10 +34,10 @@ const old = app.replace(".exe", "-old.exe");
 try { rmSync(old, { force: true }); } catch { /* Still open from last time. */ }
 if (existsSync(app) && !existsSync(old)) renameSync(app, old);
 
-tauri(root);
+tauri(root, ...(checked ? ["--config", JSON.stringify({ build: { beforeBuildCommand: "npx vite build" } })] : []));
 mkdirSync(join(here, "src-tauri/payload"), { recursive: true });
 writeFileSync(join(here, "src-tauri/payload/foresail.exe"), withoutUserName(app));
-node("typescript/bin/tsc", ["--noEmit", "-p", here], root);
+if (!checked) node("typescript/bin/tsc", ["--noEmit", "-p", here], root);
 node("vite/bin/vite.js", ["build"], here);
 tauri(here);
 
